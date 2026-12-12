@@ -26,3 +26,23 @@ function codeWraper (options = {}) {
 }
 
 export default codeWraper
+
+/**
+ * 用函数作用域包裹油猴脚本的代码（保留文件开头的 ==UserScript== 元数据块不动）
+ * 以页面注入方式（如 @inject-into page、@grant none）运行时，es 格式输出的顶层 const/let/class 会成为页面的全局变量，
+ * 与网站自身的全局变量重名时（例如B站的 lang）会抛出 SyntaxError，导致整个脚本不执行
+ * @returns
+ */
+export function userscriptScopeWraper () {
+  const metaEnd = '// ==/UserScript=='
+  return {
+    name: 'userscriptScopeWraper',
+    renderChunk (code) {
+      const idx = code.indexOf(metaEnd)
+      if (idx === -1) { return null }
+      const lineEnd = code.indexOf('\n', idx)
+      const splitAt = lineEnd === -1 ? code.length : lineEnd + 1
+      return code.slice(0, splitAt) + ';(function () {\n' + code.slice(splitAt).replace(/\s*$/, '') + '\n})();\n'
+    }
+  }
+}
