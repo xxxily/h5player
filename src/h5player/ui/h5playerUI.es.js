@@ -4894,6 +4894,18 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
       /* 如果element元素的宽高比大于2.5，说明可能为视频背景，则也不显示popup */
       if (element.videoWidth / element.videoHeight > 2.5) { return false }
 
+      /**
+       * 小尺寸视频（如B站首页的悬停预览、小窗播放器）不显示popup，否则会遮挡卡片上的“稍后再看”等按钮
+       * 快捷键等功能不受影响；竖屏视频高度一般大于阈值，仍会显示
+       */
+      if (element.getBoundingClientRect) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.width < 560 && rect.height < 560) {
+          removePopupWrapByElement(element);
+          return false
+        }
+      }
+
       /* 防止popup渲染过于频繁 */
       if (this.lastRenderedPopupTime && Date.now() - this.lastRenderedPopupTime < 100) {
         return false
