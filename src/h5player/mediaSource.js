@@ -252,7 +252,8 @@ const mediaSource = (function () {
             mediaSourceInfo.hasDownload = true
           } finally {
             /* 确保无论下载是否成功都释放blob URL */
-            URL.revokeObjectURL(blobUrl)
+            /* Safari中点击后立即释放blob URL会导致下载被取消，所以延迟释放 */
+            setTimeout(() => { URL.revokeObjectURL(blobUrl) }, 1000 * 60)
             /* 下载完成后清空buffer数据 */
             sourceBufferItem.bufferData = []
           }
