@@ -71,7 +71,8 @@ function mediaDownload (mediaEl, title, downloadType) {
           mediaState.hasDownload = true
           delete mediaState.downloading
           downloadState.set(mediaUrl, mediaState)
-          window.URL.revokeObjectURL(blobUrl)
+          /* Safari中点击后立即释放blob URL会导致下载被取消，所以延迟释放 */
+          setTimeout(() => { window.URL.revokeObjectURL(blobUrl) }, 1000 * 60)
         })
       }).catch(err => {
         original.console.error('fetch下载操作失败:', err)

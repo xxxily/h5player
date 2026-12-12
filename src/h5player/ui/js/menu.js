@@ -619,7 +619,8 @@ export function convertMenuConfigToTemplate (menuConfig) {
 
         if (item.dropdownMenu) {
           return `
-            <sl-dropdown distance="6">
+            <!-- hoist：使用fixed定位，避免在YouTube等站点因定位参照元素计算错误导致下拉菜单错位 -->
+            <sl-dropdown distance="6" hoist>
               <span slot="trigger" class="h5p-action-btn" title="${desc || title}" data-title="${title}" data-action="${item.action || ''}">
                 ${iconHtml}
                 ${menuDesc}

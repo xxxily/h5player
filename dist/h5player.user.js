@@ -41,6 +41,7 @@
 // @run-at       document-start
 // @license      GPL
 // ==/UserScript==
+;(function () {
 (function (w) { if (w) { w.name = 'h5player'; } })();
 
 /* 保存重要的原始函数，防止被外部脚本污染 */
@@ -55,8 +56,9 @@ const originalMethods = {
   HTMLElement: window.HTMLElement,
   customElements: window.customElements,
   customElementsMethods: {
-    define: window.customElements.define,
-    get: window.customElements.get
+    /* 在扩展的隔离环境（如Safari的Userscripts默认注入方式）中customElements可能为null，需防御，否则脚本启动即报错 */
+    define: window.customElements && window.customElements.define,
+    get: window.customElements && window.customElements.get
   }
 };
 
@@ -224,9 +226,13 @@ const original = {
     stringify: JSON.stringify
   },
 
-  alert,
-  confirm,
-  prompt
+  /**
+   * 需绑定到window上：Safari(WebKit)中以 original.alert() 的形式调用时this不是window，
+   * 会抛出 TypeError: Can only call Window.alert on instances of Window，导致下载等功能静默失败
+   */
+  alert: alert.bind(window),
+  confirm: confirm.bind(window),
+  prompt: prompt.bind(window)
 };
 
 /**
@@ -6265,7 +6271,8 @@ const mediaSource = (function () {
             mediaSourceInfo.hasDownload = true;
           } finally {
             /* 确保无论下载是否成功都释放blob URL */
-            URL.revokeObjectURL(blobUrl);
+            /* Safari中点击后立即释放blob URL会导致下载被取消，所以延迟释放 */
+            setTimeout(() => { URL.revokeObjectURL(blobUrl); }, 1000 * 60);
             /* 下载完成后清空buffer数据 */
             sourceBufferItem.bufferData = [];
           }
@@ -6780,7 +6787,8 @@ function mediaDownload (mediaEl, title, downloadType) {
           mediaState.hasDownload = true;
           delete mediaState.downloading;
           downloadState.set(mediaUrl, mediaState);
-          window.URL.revokeObjectURL(blobUrl);
+          /* Safari中点击后立即释放blob URL会导致下载被取消，所以延迟释放 */
+          setTimeout(() => { window.URL.revokeObjectURL(blobUrl); }, 1000 * 60);
         });
       }).catch(err => {
         original.console.error('fetch下载操作失败:', err);
@@ -6851,6 +6859,7 @@ const h5playerUIProvider = {
  * 另外是避免h5playerUI中的代码污染到实际的window对象
  */
 
+const windowSandboxBoundFns = new WeakMap();
 const windowSandbox = new Proxy({}, {
   get: function (target, key) {
     if (key === 'h5playerUIProvider') {
@@ -6861,7 +6870,21 @@ const windowSandbox = new Proxy({}, {
       return originalMethods.HTMLElement
     }
 
-    return window[key]
+    const val = window[key];
+
+    /**
+     * Safari(WebKit)严格校验原生方法的this：通过proxy调用 window.getComputedStyle / window.matchMedia 等方法时，
+     * this指向的是proxy而不是真实的window，会抛出 TypeError: Can only call Window.xxx on instances of Window，
+     * 导致UI组件（如sl-dropdown）异常，所以这里把小写开头的原生方法绑定到真实的window上（大写开头的构造函数保持原样）
+     */
+    if (typeof val === 'function' && typeof key === 'string' && /^[a-z]/.test(key)) {
+      if (!windowSandboxBoundFns.has(val)) {
+        windowSandboxBoundFns.set(val, val.bind(window));
+      }
+      return windowSandboxBoundFns.get(val)
+    }
+
+    return val
   }
 });
 
@@ -11697,7 +11720,8 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
 
         if (item.dropdownMenu) {
           return `
-            <sl-dropdown distance="6">
+            <!-- hoist：使用fixed定位，避免在YouTube等站点因定位参照元素计算错误导致下拉菜单错位 -->
+            <sl-dropdown distance="6" hoist>
               <span slot="trigger" class="h5p-action-btn" title="${desc || title}" data-title="${title}" data-action="${item.action || ''}">
                 ${iconHtml}
                 ${menuDesc}
@@ -11956,6 +11980,18 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
       /* 如果element元素的宽高比大于2.5，说明可能为视频背景，则也不显示popup */
       if (element.videoWidth / element.videoHeight > 2.5) { return false }
 
+      /**
+       * 小尺寸视频（如B站首页的悬停预览、小窗播放器）不显示popup，否则会遮挡卡片上的“稍后再看”等按钮
+       * 快捷键等功能不受影响；竖屏视频高度一般大于阈值，仍会显示
+       */
+      if (element.getBoundingClientRect) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.width < 560 && rect.height < 560) {
+          removePopupWrapByElement(element);
+          return false
+        }
+      }
+
       /* 防止popup渲染过于频繁 */
       if (this.lastRenderedPopupTime && Date.now() - this.lastRenderedPopupTime < 100) {
         return false
@@ -12170,7 +12206,11 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
           }
         });
 
-        if (event.type === 'mousemove') {
+        /**
+         * 点击触发按钮时，sl-dropdown自身已经切换过一次开关状态（handleTriggerClick），
+         * 若此处再切换一次，会把鼠标悬停时已展开的菜单又关掉，表现为“菜单点不开”，所以点击时统一保持展开
+         */
+        if (event.type === 'mousemove' || event.type === 'click') {
           curDropdown._open_ = true;
           await curDropdown.show();
           return false
@@ -12212,6 +12252,18 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
           openDropdown(event);
         });
       }
+
+      /**
+       * 鼠标悬停时菜单已被展开，此时点击触发按钮会被sl-dropdown自身的handleTriggerClick切换为关闭，
+       * 表现为“菜单点不开”，所以在捕获阶段拦截对已展开菜单触发按钮的点击，保持菜单展开
+       */
+      popupWrap.addEventListener('click', (event) => {
+        const target = event.target;
+        const trigger = target && target.closest && target.closest('sl-dropdown > [slot="trigger"]');
+        if (trigger && trigger.parentElement.open) {
+          event.stopPropagation();
+        }
+      }, true);
 
       popupWrap.addEventListener('click', (event) => {
         openDropdown(event);
@@ -12261,6 +12313,25 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
         });
       }, element);
 
+      /**
+       * 让工具条的层级跟随播放器：取视频最外层设置了z-index的祖先元素的层级+1，
+       * 只比播放器高一级，避免像固定的99999999那样盖住网站顶栏的下拉菜单（如B站的消息、动态、收藏）；
+       * 进入网页全屏时播放器层级会被网站调高，这里会随之更新
+       */
+      function syncPopupZIndex () {
+        let zIndex = 0;
+        let node = element.parentElement;
+        while (node && node !== document.body && node !== document.documentElement) {
+          const z = parseInt(getComputedStyle(node).zIndex, 10);
+          if (!Number.isNaN(z)) { zIndex = z; }
+          node = node.parentElement;
+        }
+        const val = String(Math.max(zIndex, 0) + 1);
+        if (popupWrap.style.zIndex !== val) { popupWrap.style.zIndex = val; }
+      }
+      syncPopupZIndex();
+      popupWrap.addEventListener('mouseenter', syncPopupZIndex);
+
       popup.oldRect = element.getBoundingClientRect();
       popup.addEventListener('sl-reposition', () => {
         if (isOutOfDocument(element)) {
@@ -12268,6 +12339,7 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
           popupWrap.classList.remove(activeClass);
           popupWrap.classList.remove(fullActiveClass);
         } else {
+          syncPopupZIndex();
           const newRect = element.getBoundingClientRect();
           if (newRect.width !== popup.oldRect.width) {
             popup.oldRect = newRect;
@@ -12915,7 +12987,8 @@ const h5Player = {
         playbackRate = globalPlaybackRate;
       }
     }
-    return Number(Number(playbackRate).toFixed(1))
+    /* 保留两位小数，否则0.75会被四舍五入成0.8 */
+    return Number(Number(playbackRate).toFixed(2))
   },
 
   /* 锁定playbackRate，禁止调速 */
@@ -12993,7 +13066,8 @@ const h5Player = {
         num = 16;
       }
 
-      num = Number(num.toFixed(1));
+      /* 保留两位小数（原为一位），既能消除0.1步进的浮点误差，又不会把菜单里的0.75x变成0.8 */
+      num = Number(num.toFixed(2));
       curPlaybackRate = num;
     } else {
       curPlaybackRate = t.getPlaybackRate();
@@ -13011,7 +13085,8 @@ const h5Player = {
       t.mediaPlusApi.setPlaybackRate(curPlaybackRate);
 
       if (!(!num && curPlaybackRate === 1) && !notips) {
-        t.tips(i18n.t('tipsMsg.playspeed') + player.playbackRate);
+        /* 显示实际设置的速度：调速锁定期间读取player.playbackRate会被劫持返回1（防检测假值），导致菜单调速时提示永远是1 */
+        t.tips(i18n.t('tipsMsg.playspeed') + curPlaybackRate);
       }
 
       /* 将播放倍速同步到全部媒体元素 */
@@ -13079,7 +13154,7 @@ const h5Player = {
     if (!num && curPlaybackRate === 1) {
       return true
     } else {
-      !notips && t.tips(i18n.t('tipsMsg.playspeed') + player.playbackRate);
+      !notips && t.tips(i18n.t('tipsMsg.playspeed') + curPlaybackRate);
     }
 
     /**
@@ -15144,3 +15219,4 @@ try {
     }
   }, 10);
 }
+})();

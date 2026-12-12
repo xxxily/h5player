@@ -624,7 +624,8 @@ const h5Player = {
         playbackRate = globalPlaybackRate
       }
     }
-    return Number(Number(playbackRate).toFixed(1))
+    /* 保留两位小数，否则0.75会被四舍五入成0.8 */
+    return Number(Number(playbackRate).toFixed(2))
   },
 
   /* 锁定playbackRate，禁止调速 */
@@ -702,7 +703,8 @@ const h5Player = {
         num = 16
       }
 
-      num = Number(num.toFixed(1))
+      /* 保留两位小数（原为一位），既能消除0.1步进的浮点误差，又不会把菜单里的0.75x变成0.8 */
+      num = Number(num.toFixed(2))
       curPlaybackRate = num
     } else {
       curPlaybackRate = t.getPlaybackRate()
@@ -720,7 +722,8 @@ const h5Player = {
       t.mediaPlusApi.setPlaybackRate(curPlaybackRate)
 
       if (!(!num && curPlaybackRate === 1) && !notips) {
-        t.tips(i18n.t('tipsMsg.playspeed') + player.playbackRate)
+        /* 显示实际设置的速度：调速锁定期间读取player.playbackRate会被劫持返回1（防检测假值），导致菜单调速时提示永远是1 */
+        t.tips(i18n.t('tipsMsg.playspeed') + curPlaybackRate)
       }
 
       /* 将播放倍速同步到全部媒体元素 */
@@ -788,7 +791,7 @@ const h5Player = {
     if (!num && curPlaybackRate === 1) {
       return true
     } else {
-      !notips && t.tips(i18n.t('tipsMsg.playspeed') + player.playbackRate)
+      !notips && t.tips(i18n.t('tipsMsg.playspeed') + curPlaybackRate)
     }
 
     /**

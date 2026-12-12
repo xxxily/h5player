@@ -11,7 +11,7 @@
 import terser from '@rollup/plugin-terser'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
-import codeWraper from './rollup.codeWraper.js'
+import codeWraper, { userscriptScopeWraper } from './rollup.codeWraper.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -30,7 +30,11 @@ const confTree = {
       name: 'h5player',
       /* 使用内联动态导入，让打包文件始终保持只有一个文件 */
       inlineDynamicImports: true
-    }
+    },
+    plugins: [
+      /* 用函数作用域包裹元数据块之后的代码，避免顶层变量污染页面全局作用域 */
+      userscriptScopeWraper()
+    ]
   },
   h5playerInject: {
     input: resolve('web-extension/inject.main.js'),
