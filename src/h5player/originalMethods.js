@@ -10,8 +10,9 @@ const originalMethods = {
   HTMLElement: window.HTMLElement,
   customElements: window.customElements,
   customElementsMethods: {
-    define: window.customElements.define,
-    get: window.customElements.get
+    /* 在扩展的隔离环境（如Safari的Userscripts默认注入方式）中customElements可能为null，需防御，否则脚本启动即报错 */
+    define: window.customElements && window.customElements.define,
+    get: window.customElements && window.customElements.get
   }
 }
 

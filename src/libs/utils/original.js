@@ -44,9 +44,13 @@ const original = {
     stringify: JSON.stringify
   },
 
-  alert,
-  confirm,
-  prompt
+  /**
+   * 需绑定到window上：Safari(WebKit)中以 original.alert() 的形式调用时this不是window，
+   * 会抛出 TypeError: Can only call Window.alert on instances of Window，导致下载等功能静默失败
+   */
+  alert: alert.bind(window),
+  confirm: confirm.bind(window),
+  prompt: prompt.bind(window)
 }
 
 export default original
