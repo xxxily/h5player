@@ -4634,7 +4634,8 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
 
         if (item.dropdownMenu) {
           return `
-            <sl-dropdown distance="6">
+            <!-- hoist：使用fixed定位，避免在YouTube等站点因定位参照元素计算错误导致下拉菜单错位 -->
+            <sl-dropdown distance="6" hoist>
               <span slot="trigger" class="h5p-action-btn" title="${desc || title}" data-title="${title}" data-action="${item.action || ''}">
                 ${iconHtml}
                 ${menuDesc}
@@ -5107,7 +5108,11 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
           }
         });
 
-        if (event.type === 'mousemove') {
+        /**
+         * 点击触发按钮时，sl-dropdown自身已经切换过一次开关状态（handleTriggerClick），
+         * 若此处再切换一次，会把鼠标悬停时已展开的菜单又关掉，表现为“菜单点不开”，所以点击时统一保持展开
+         */
+        if (event.type === 'mousemove' || event.type === 'click') {
           curDropdown._open_ = true;
           await curDropdown.show();
           return false
@@ -5149,6 +5154,18 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
           openDropdown(event);
         });
       }
+
+      /**
+       * 鼠标悬停时菜单已被展开，此时点击触发按钮会被sl-dropdown自身的handleTriggerClick切换为关闭，
+       * 表现为“菜单点不开”，所以在捕获阶段拦截对已展开菜单触发按钮的点击，保持菜单展开
+       */
+      popupWrap.addEventListener('click', (event) => {
+        const target = event.target;
+        const trigger = target && target.closest && target.closest('sl-dropdown > [slot="trigger"]');
+        if (trigger && trigger.parentElement.open) {
+          event.stopPropagation();
+        }
+      }, true);
 
       popupWrap.addEventListener('click', (event) => {
         openDropdown(event);
@@ -5198,6 +5215,25 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
         });
       }, element);
 
+      /**
+       * 让工具条的层级跟随播放器：取视频最外层设置了z-index的祖先元素的层级+1，
+       * 只比播放器高一级，避免像固定的99999999那样盖住网站顶栏的下拉菜单（如B站的消息、动态、收藏）；
+       * 进入网页全屏时播放器层级会被网站调高，这里会随之更新
+       */
+      function syncPopupZIndex () {
+        let zIndex = 0;
+        let node = element.parentElement;
+        while (node && node !== document.body && node !== document.documentElement) {
+          const z = parseInt(getComputedStyle(node).zIndex, 10);
+          if (!Number.isNaN(z)) { zIndex = z; }
+          node = node.parentElement;
+        }
+        const val = String(Math.max(zIndex, 0) + 1);
+        if (popupWrap.style.zIndex !== val) { popupWrap.style.zIndex = val; }
+      }
+      syncPopupZIndex();
+      popupWrap.addEventListener('mouseenter', syncPopupZIndex);
+
       popup.oldRect = element.getBoundingClientRect();
       popup.addEventListener('sl-reposition', () => {
         if (isOutOfDocument(element)) {
@@ -5205,6 +5241,7 @@ const h5playerUI = function (window) {var h5playerUI = (function () {
           popupWrap.classList.remove(activeClass);
           popupWrap.classList.remove(fullActiveClass);
         } else {
+          syncPopupZIndex();
           const newRect = element.getBoundingClientRect();
           if (newRect.width !== popup.oldRect.width) {
             popup.oldRect = newRect;
